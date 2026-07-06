@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "xdd IR (中間表現) v1",
+  "description": "Excel方眼紙から抽出・正規化したレイアウトモデル。design.md §3 の契約。マイナー版は後方互換の追加のみ(additionalProperties を許容)。破壊的変更はメジャー版を上げる。",
+  "type": "object",
+  "required": ["ir_version", "source", "generator", "sheets"],
+  "properties": {
+    "ir_version": {
+      "type": "string",
+      "pattern": "^1\\.\\d+$",
+      "description": "IR のメジャー.マイナー版。消費側は未知のメジャー版を拒否する"
+    },
+    "source": {
+      "type": "object",
+      "required": ["filename", "sha256"],
+      "properties": {
+        "filename": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "generator": {
+      "type": "object",
+      "required": ["tool", "version"],
+      "properties": {
+        "tool": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "sheets": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/sheet" }
+    }
+  },
+  "$defs": {
+    "sheet": {
+      "type": "object",
+      "required": ["name", "visible", "blocks"],
+      "properties": {
+        "name": { "type": "string" },
+        "visible": { "type": "boolean" },
+        "print_area": { "type": ["string", "null"] },
+        "blocks": { "type": "array", "items": { "$ref": "#/$defs/block" } }
+      }
+    },
+    "block": {
+      "type": "object",
+      "description": "コンテンツブロック。結合セルは1ブロックに畳み込まれる(design.md §2.3[2])",
+      "required": ["id", "kind", "bbox_pt", "visible", "hidden_reasons", "style", "borders", "lines"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["cell", "shape"] },
+        "grid_range": {
+          "type": ["string", "null"],
+          "description": "セル由来ブロックの元範囲(例 B2:D4)。shape は null"
+        },
+        "bbox_pt": { "$ref": "#/$defs/bbox" },
+        "visible": { "type": "boolean" },
+        "hidden_reasons": {
+          "type": "array",
+          "items": { "enum": ["hidden_sheet", "hidden_row", "hidden_col", "white_text"] },
+          "description": "不可視要素の区別(design.md §6)。既定の変換対象は visible のみ"
+        },
+        "style": { "$ref": "#/$defs/style" },
+        "borders": { "$ref": "#/$defs/borders" },
+        "lines": { "type": "array", "items": { "$ref": "#/$defs/line" } }
+      }
+    },
+    "bbox": {
+      "type": "object",
+      "description": "物理座標 (pt)。幅モデルは決定的だが近似(design.md §2.3[2])",
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number", "minimum": 0 },
+        "h": { "type": "number", "minimum": 0 }
+      }
+    },
+    "style": {
+      "type": "object",
+      "required": ["font_size_pt", "bold", "indent"],
+      "properties": {
+        "font_name": { "type": ["string", "null"] },
+        "font_size_pt": { "type": "number" },
+        "bold": { "type": "boolean" },
+        "font_color": { "type": ["string", "null"], "pattern": "^#[0-9A-F]{6}$" },
+        "fill_color": { "type": ["string", "null"], "pattern": "^#[0-9A-F]{6}$" },
+        "align_h": { "type": ["string", "null"] },
+        "align_v": { "type": ["string", "null"] },
+        "indent": { "type": "integer", "minimum": 0 },
+        "wrap": { "type": "boolean" }
+      }
+    },
+    "borders": {
+      "type": "object",
+      "description": "結合範囲の外周から拾った辺ごとの罫線スタイル。表領域検出(構造解析段)の材料",
+      "required": ["top", "bottom", "left", "right"],
+      "properties": {
+        "top": { "type": ["string", "null"] },
+        "bottom": { "type": ["string", "null"] },
+        "left": { "type": ["string", "null"] },
+        "right": { "type": ["string", "null"] }
+      }
+    },
+    "line": {
+      "type": "object",
+      "description": "行単位の中立な事実。解釈(ネストか表か)は構造解析段の責務(design.md §8)",
+      "required": ["text", "effective_x_pt", "leading_ws_pt", "inline_tabs"],
+      "properties": {
+        "text": { "type": "string", "description": "生テキスト。strip しない" },
+        "effective_x_pt": {
+          "type": "number",
+          "description": "実効開始X = ブロックX + indent属性×単位幅 + 行頭空白幅"
+        },
+        "leading_ws_pt": { "type": "number", "minimum": 0 },
+        "inline_tabs": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "description": "行頭以外のタブの文字位置。疑似表候補の材料(design.md §8)"
+        }
+      }
+    }
+  }
+}
