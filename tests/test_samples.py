@@ -3,55 +3,22 @@
 - 全サンプルの IR が schema/ir.schema.json(契約、design.md §3)に適合すること。
 - 入力に置いた文字列が IR に漏れなく現れること(網羅性の考え方は design.md §4.2)。
 - 不可視要素が可視性フラグで区別されること(design.md §6)。
+
+サンプルの生成と IR 化は conftest の sample_irs フィクスチャ(単一の真実源)。
 """
 
-import importlib.util
 import json
 import os
-import sys
 
 import pytest
+from conftest import REPO, SAMPLE_NAMES
 from jsonschema import Draft202012Validator
-
-from xdd.extract import extract_workbook
-from xdd.ir import build_ir
-
-REPO = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
-GENERATORS_DIR = os.path.join(REPO, "samples", "_generators")
-
-
-def _load_generators():
-    # generate_all は import 時に自身のディレクトリを sys.path に足すので追加操作は不要
-    spec = importlib.util.spec_from_file_location(
-        "generate_all", os.path.join(GENERATORS_DIR, "generate_all.py")
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-GEN = _load_generators()
-SAMPLE_NAMES = list(GEN.GENERATORS)  # サンプル集合の単一の真実源
 
 
 @pytest.fixture(scope="module")
 def schema_validator():
     with open(os.path.join(REPO, "schema", "ir.schema.json")) as f:
         return Draft202012Validator(json.load(f))
-
-
-@pytest.fixture(scope="module")
-def irs(tmp_path_factory):
-    """全サンプルを生成して IR にしたもの。"""
-    out = {}
-    for name, gen in GEN.GENERATORS.items():
-        path = str(tmp_path_factory.mktemp(name) / "input.xlsx")
-        gen(path)
-        diags = []
-        sheets = extract_workbook(path, on_diag=diags.append)
-        assert diags == [], f"{name}: unexpected diagnostics {diags}"
-        out[name] = build_ir(path, sheets)
-    return out
 
 
 def _all_text(ir) -> str:
@@ -61,8 +28,8 @@ def _all_text(ir) -> str:
 
 
 @pytest.mark.parametrize("name", SAMPLE_NAMES)
-def test_IRがスキーマに適合する(irs, schema_validator, name):
-    errors = list(schema_validator.iter_errors(irs[name]))
+def test_IRがスキーマに適合する(sample_irs, schema_validator, name):
+    errors = list(schema_validator.iter_errors(sample_irs[name]))
     assert errors == []
 
 
@@ -85,14 +52,14 @@ def test_網羅リストは全サンプルを覆う():
 
 
 @pytest.mark.parametrize("name", SAMPLE_NAMES)
-def test_入力の文字列がIRに漏れなく現れる(irs, name):
-    text = _all_text(irs[name])
+def test_入力の文字列がIRに漏れなく現れる(sample_irs, name):
+    text = _all_text(sample_irs[name])
     for needle in COVERAGE[name]:
         assert needle in text, f"missing: {needle!r}"
 
 
-def test_不可視要素は事由付きで区別される(irs):
-    ir = irs["mixed-layout"]
+def test_不可視要素は事由付きで区別される(sample_irs):
+    ir = sample_irs["mixed-layout"]
     hidden = {
         line["text"]: b["hidden_reasons"]
         for s in ir["sheets"]
@@ -111,9 +78,9 @@ def test_不可視要素は事由付きで区別される(irs):
     assert _reasons_of("下書きメモ") == ["hidden_sheet"]
 
 
-def test_インデント階層は実効開始Xの段差として現れる(irs):
+def test_インデント階層は実効開始Xの段差として現れる(sample_irs):
     """手順書の 手順(全角1) と 補足(全角2) が異なるXにクラスタ可能であること。"""
-    ir = irs["procedure-manual"]
+    ir = sample_irs["procedure-manual"]
     xs = {}
     for s in ir["sheets"]:
         for b in s["blocks"]:

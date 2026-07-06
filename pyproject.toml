@@ -9,6 +9,7 @@ dependencies = [
 
 [project.scripts]
 xlsx2ir = "xdd.cli.xlsx2ir:main"
+doc-verify = "xdd.cli.doc_verify:main"
 
 [dependency-groups]
 dev = [

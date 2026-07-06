@@ -1,5 +1,7 @@
 """テスト共通フィクスチャ。"""
 
+import importlib.util
+import os
 import zipfile
 
 import pytest
@@ -7,6 +9,39 @@ from openpyxl import Workbook
 
 _REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _DRAWING_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing"
+
+REPO = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+def _load_generators():
+    # generate_all は import 時に自身のディレクトリを sys.path に足す
+    spec = importlib.util.spec_from_file_location(
+        "generate_all", os.path.join(REPO, "samples", "_generators", "generate_all.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+GEN = _load_generators()
+SAMPLE_NAMES = list(GEN.GENERATORS)  # サンプル集合の単一の真実源
+
+
+@pytest.fixture(scope="session")
+def sample_irs(tmp_path_factory):
+    """全サンプルを生成して IR にしたもの(サンプル名 → IR)。"""
+    from xdd.extract import extract_workbook
+    from xdd.ir import build_ir
+
+    out = {}
+    for name, gen in GEN.GENERATORS.items():
+        path = str(tmp_path_factory.mktemp(name) / "input.xlsx")
+        gen(path)
+        diags = []
+        sheets = extract_workbook(path, on_diag=diags.append)
+        assert diags == [], f"{name}: unexpected diagnostics {diags}"
+        out[name] = build_ir(path, sheets)
+    return out
 
 
 @pytest.fixture

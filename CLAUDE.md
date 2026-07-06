@@ -19,6 +19,7 @@ uv run pytest tests/test_extract.py -q             # 単一ファイル
 uv run pytest -k 白文字 -q                          # テスト名で絞り込み(テスト名は日本語)
 uv run python samples/_generators/generate_all.py  # 合成サンプル生成
 uv run xlsx2ir samples/design-doc/input.xlsx --pretty  # xlsx → IR(JSON)
+uv run doc-verify --ir out/ir.json out/out.md          # 検証ゲート(0=合格/1=不合格/2=エラー)
 ```
 
 ## アーキテクチャ
