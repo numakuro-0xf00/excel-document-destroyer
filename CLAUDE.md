@@ -20,6 +20,13 @@ uv run pytest -k 白文字 -q                          # テスト名で絞り�
 uv run python samples/_generators/generate_all.py  # 合成サンプル生成
 uv run xlsx2ir samples/design-doc/input.xlsx --pretty  # xlsx → IR(JSON)
 uv run doc-verify --ir out/ir.json out/out.md          # 検証ゲート(0=合格/1=不合格/2=エラー)
+uv run xdd-eval --write-md out/                        # 全サンプル一括評価(方式A)
+```
+
+方式A(ルールベース)の変換は純線形パイプで実行できる:
+
+```bash
+uv run xlsx2ir input.xlsx | uv run ir2doc-rule | uv run doc2md > out.md
 ```
 
 ## アーキテクチャ
