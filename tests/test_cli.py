@@ -19,7 +19,7 @@ def test_成功時は終了コード0でstdoutにIRのみを出す(tmp_path, cap
     assert code == 0
     assert captured.err == ""
     ir = json.loads(captured.out)
-    assert ir["ir_version"] == "1.0"
+    assert ir["ir_version"] == "1.1"
 
 
 def test_部分失敗時は終了コード3でIRと診断の両方を出す(broken_drawing_workbook, capsys):
@@ -28,7 +28,7 @@ def test_部分失敗時は終了コード3でIRと診断の両方を出す(brok
     captured = capsys.readouterr()
     assert code == 3
     ir = json.loads(captured.out)  # 部分失敗でも stdout には完全な IR が出る
-    assert ir["ir_version"] == "1.0"
+    assert ir["ir_version"] == "1.1"
     diag = json.loads(captured.err.strip().splitlines()[0])
     assert diag["level"] == "warning"
     assert diag["tool"] == "xlsx2ir"

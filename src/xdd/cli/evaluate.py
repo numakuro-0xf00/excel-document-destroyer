@@ -23,15 +23,25 @@ from ..ir import IR_VERSION, build_ir
 from ..render_md import doc_to_md
 from ..structure import ir_to_doc
 from ..verify import content_chunks, norm, verify
+from .xlsx2ir import _write_assets
 
 
-def evaluate_sample(sample_dir: str) -> dict:
+def evaluate_sample(sample_dir: str, assets_dir: str | None = None) -> dict:
     xlsx = os.path.join(sample_dir, "input.xlsx")
     expected_path = os.path.join(sample_dir, "expected.md")
 
     diags: list[dict] = []
     sheets = extract_workbook(xlsx, on_diag=diags.append)
     ir = build_ir(xlsx, sheets)
+    if assets_dir:
+        # xlsx2ir --assets-dir と同じサイドカー書き出し(design.md §2.3[1])。
+        # 全サンプル共有の1ディレクトリでよい: ファイル名は内容ハッシュなので
+        # サンプルをまたいだ重複も自動的に排除される。
+        image_blocks = [
+            block for sheet in ir["sheets"] for block in sheet["blocks"] if block["kind"] == "image"
+        ]
+        if image_blocks:
+            _write_assets(image_blocks, xlsx, assets_dir)
     md = doc_to_md(ir_to_doc(ir))
     report = verify(ir, md)
 
@@ -57,6 +67,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="xdd-eval", description="サンプル一括評価")
     parser.add_argument("samples_dir", nargs="?", default="samples")
     parser.add_argument("--write-md", metavar="DIR", help="変換結果の Markdown を保存する")
+    parser.add_argument(
+        "--assets-dir",
+        metavar="DIR",
+        help="貼付画像のサイドカーファイル書き出し先(xlsx2ir --assets-dir と同じ挙動。"
+        "省略時は画像 path が null のまま代替テキストで評価する)",
+    )
     args = parser.parse_args(argv)
 
     names = sorted(
@@ -65,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     results = []
     for name in names:
-        result, md = evaluate_sample(os.path.join(args.samples_dir, name))
+        result, md = evaluate_sample(os.path.join(args.samples_dir, name), args.assets_dir)
         results.append(result)
         if args.write_md:
             os.makedirs(args.write_md, exist_ok=True)

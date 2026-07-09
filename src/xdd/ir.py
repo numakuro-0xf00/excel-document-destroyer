@@ -11,7 +11,7 @@ import os
 
 from . import __version__
 
-IR_VERSION = "1.0"
+IR_VERSION = "1.1"
 
 
 def build_ir(source_path: str, sheets: list[dict]) -> dict:

@@ -15,9 +15,21 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from openpyxl import Workbook
 
-from common import add_textbox, box, grid, put
+from common import add_images, add_textbox, box, grid, put
 
 SAMPLES_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
+
+# 貼付画像サンプル用の固定バイト列(1x1 PNG、決定的生成のためハードコード)。
+# 内容が異なれば sha256 が変わり、サイドカーファイル名(img-<先頭12桁>.png)も
+# 変わることを確認するため、画素値の異なる2枚を用意する。
+_PNG_STAMP = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+    b"\x90wS\xde\x00\x00\x00\x0cIDATx\xdac8!'\x07\x00\x02\xb6\x01\x05\n[\xa6\x06\x00\x00\x00\x00IEND\xaeB`\x82"
+)  # 赤系1x1。sha256=1db7d0d116a2861ae3ec18d9aa050f56a515c689b89ba5f8bdba68745296632f
+_PNG_PHOTO = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+    b"\x90wS\xde\x00\x00\x00\x0cIDATx\xdac\x90\x93;\x01\x00\x01b\x01\x05/\xe6p\x8d\x00\x00\x00\x00IEND\xaeB`\x82"
+)  # 青系1x1。sha256=cc6f83637294e16672f74db7860c8bec9b12615197224ad39f22677cacd5a297
 
 
 def gen_application_form(path: str) -> None:
@@ -172,11 +184,57 @@ def gen_mixed_layout(path: str) -> None:
     wb.save(path)
 
 
+def gen_embedded_image(path: str) -> None:
+    """画像添付文書: 見出し+段落+貼付画像2枚(alt付き1枚・altなし1枚)。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "資料"
+    grid(ws, 20, 2.5)
+
+    put(ws, "B2:R3", "受領確認書(画像添付)", size=16, bold=True, halign="center")
+
+    put(ws, "B5:R5", "1. 概要", size=13, bold=True, fill="#DCE6F1")
+    put(
+        ws,
+        "B6:R8",
+        "本書は貼付画像を含む文書の変換検証用サンプルである。"
+        "捺印画像および現場写真を証跡として添付する。",
+        wrap=True,
+        valign="top",
+    )
+
+    put(ws, "B10:R10", "2. 添付資料", size=13, bold=True, fill="#DCE6F1")
+    put(ws, "B11", "・捺印(承認印)")
+    put(ws, "B16", "・現場写真")
+
+    wb.save(path)
+    add_images(
+        path,
+        [
+            {
+                "data": _PNG_STAMP,
+                "name": "Picture 1",
+                "alt": "承認印の画像",
+                "from_cell": (1, 11),
+                "to_cell": (5, 14),
+            },
+            {
+                "data": _PNG_PHOTO,
+                "name": "Picture 2",
+                "alt": "",
+                "from_cell": (1, 16),
+                "to_cell": (5, 19),
+            },
+        ],
+    )
+
+
 GENERATORS = {
     "application-form": gen_application_form,
     "procedure-manual": gen_procedure_manual,
     "design-doc": gen_design_doc,
     "mixed-layout": gen_mixed_layout,
+    "embedded-image": gen_embedded_image,
 }
 
 

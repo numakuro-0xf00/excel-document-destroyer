@@ -1,7 +1,12 @@
-"""図形・テキストボックス抽出: xl/drawings/*.xml を直接パースする。
+"""図形・テキストボックス・貼付画像抽出: xl/drawings/*.xml を直接パースする。
 
 openpyxl は図形の中身を読めないため OOXML を直接読む(design.md §2.3[1])。
 神Excel では本文が図形に入っているケースが多く、ここを落とすと致命的。
+
+貼付画像(`xdr:pic`)も同じ drawing パースの延長で扱う: `blipFill/a:blip@r:embed`
+から drawing パートの `.rels` を辿ってリレーションを解決し、`xl/media/` 内の
+ターゲットパスを特定する。`graphicFrame` はグラフ等の埋め込みで、画像扱いはしない
+(従来通りテキストなしの shape として記録する)。
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ _NS = {
     "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
 }
 _R_ID = f"{{{_NS['r']}}}id"
+_R_EMBED = f"{{{_NS['r']}}}embed"
 
 _ANCHOR_TAGS = [f"{{{_NS['xdr']}}}{t}" for t in ("twoCellAnchor", "oneCellAnchor", "absoluteAnchor")]
 
@@ -29,6 +35,10 @@ def sheet_shapes(xlsx_path: str) -> dict[str, list[dict]]:
     anchor は "from"(col, col_off_emu, row, row_off_emu)を必ず持ち、
     "to"(同形式)または "ext"(cx, cy EMU)のどちらかを持つ。
     absoluteAnchor は "pos"(x, y EMU)+ "ext"。
+    貼付画像(`xdr:pic`)由来のシェイプは、上記に加えて
+    "image": {"media_path": str | None, "alt": str, "name": str} を持つ。
+    media_path は zip 内パス(例 "xl/media/image1.png")。リレーション解決に
+    失敗した場合は None。
     """
     out: dict[str, list[dict]] = {}
     with zipfile.ZipFile(xlsx_path) as zf:
@@ -37,10 +47,21 @@ def sheet_shapes(xlsx_path: str) -> dict[str, list[dict]]:
             drawing_part = _drawing_part(zf, names, sheet_part)
             if drawing_part is None or drawing_part not in names:
                 continue
-            shapes = _parse_drawing(zf.read(drawing_part))
+            drawing_rels = _drawing_relationships(zf, names, drawing_part)
+            shapes = _parse_drawing(zf.read(drawing_part), drawing_rels)
             if shapes:
                 out[sheet_name] = shapes
     return out
+
+
+def _drawing_relationships(zf: zipfile.ZipFile, names: set[str], drawing_part: str) -> dict[str, str]:
+    """drawing パートの rId → 解決済みターゲットパス(例 xl/media/image1.png)。"""
+    d, f = posixpath.split(drawing_part)
+    rels_path = f"{d}/_rels/{f}.rels"
+    if rels_path not in names:
+        return {}
+    raw = _relationships(zf, rels_path)
+    return {rid: _resolve(target, base=d) for rid, target in raw.items()}
 
 
 def _sheet_parts(zf: zipfile.ZipFile) -> list[tuple[str, str]]:
@@ -79,7 +100,7 @@ def _resolve(target: str, base: str) -> str:
     return posixpath.normpath(posixpath.join(base, target))
 
 
-def _parse_drawing(xml_bytes: bytes) -> list[dict]:
+def _parse_drawing(xml_bytes: bytes, drawing_rels: dict[str, str]) -> list[dict]:
     root = ET.fromstring(xml_bytes)
     shapes = []
     for anchor in root:
@@ -97,11 +118,30 @@ def _parse_drawing(xml_bytes: bytes) -> list[dict]:
                     "font_size_pt": _font_size(sp),
                 }
             )
-        # 画像・グラフ等テキストなしの図形要素も、図領域として記録する
-        for tag in ("pic", "graphicFrame"):
-            for _ in anchor.iter(f"{{{_NS['xdr']}}}{tag}"):
-                shapes.append({"anchor": anc, "text": "", "font_size_pt": 11.0})
+        # 貼付画像: media パス・alt・name を解決して記録する(graphicFrame とは別経路)
+        for pic in anchor.iter(f"{{{_NS['xdr']}}}pic"):
+            shapes.append(
+                {
+                    "anchor": anc,
+                    "text": "",
+                    "font_size_pt": 11.0,
+                    "image": _pic_image(pic, drawing_rels),
+                }
+            )
+        # グラフ等テキストなしの図形要素も、図領域として記録する(画像扱いはしない)
+        for _ in anchor.iter(f"{{{_NS['xdr']}}}graphicFrame"):
+            shapes.append({"anchor": anc, "text": "", "font_size_pt": 11.0})
     return shapes
+
+
+def _pic_image(pic: ET.Element, drawing_rels: dict[str, str]) -> dict:
+    cnvpr = pic.find("xdr:nvPicPr/xdr:cNvPr", _NS)
+    name = cnvpr.get("name", "") if cnvpr is not None else ""
+    alt = cnvpr.get("descr", "") if cnvpr is not None else ""
+    blip = pic.find("xdr:blipFill/a:blip", _NS)
+    embed_id = blip.get(_R_EMBED) if blip is not None else None
+    media_path = drawing_rels.get(embed_id) if embed_id else None
+    return {"media_path": media_path, "alt": alt, "name": name}
 
 
 def _parse_anchor(anchor: ET.Element) -> dict | None:

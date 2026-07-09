@@ -6,6 +6,9 @@
   出力に含まれるか。欠落 = 脱落の疑い。
 - **忠実性(幻覚検出)**: 出力の本文が IR のテキスト片の組み合わせで
   構成されているか。IR に由来しない残余 = 幻覚の疑い。
+- **画像の網羅性**: IR 中の可視 `image` ブロックそれぞれについて、
+  出力に対応する参照(`path` を含む画像参照、または `path` が null の
+  場合は代替テキスト表現)が存在するか(design.md §2.3[5]・§9)。
 
 構造解析は箇条書きマーカーの書き換え(「1)」→「1.」)やラベル:値の結合を
 正当に行うため、突合はマーカー除去+正規化+貪欲最長一致の分解で行う。
@@ -23,6 +26,12 @@ _MARKER_RE = re.compile(
 )
 # 幻覚判定で「IR 由来でなくてもよい」とみなす記号類
 _ALLOWED_CHARS = set(" 　:,。、.・()():|〜~=-#*>`_")
+
+# 画像ノードの出力行(design.md §9)。alt/path は IR の lines コーパスに
+# 含まれないため、テキストベースの網羅性・忠実性チェックの対象から除外し、
+# 専用の画像網羅性チェック(missing_image_refs)に委ねる。
+_IMG_MD_RE = re.compile(r"^!\[.*\]\([^)]*\)$")
+_IMG_ALT_RE = re.compile(r"^\[画像: .*\]$")
 
 _SEP = "\x00"  # IR 行の連結境界(行を跨ぐ偶然一致を防ぐ)
 
@@ -46,6 +55,35 @@ def visible_texts(ir: dict, include_hidden: bool = False) -> list[str]:
     ]
 
 
+def image_blocks(ir: dict, include_hidden: bool = False) -> list[dict]:
+    """IR 中の image ブロック(既定で可視のもののみ)を返す。"""
+    return [
+        block
+        for sheet in ir["sheets"]
+        for block in sheet["blocks"]
+        if block.get("kind") == "image" and (include_hidden or block["visible"])
+    ]
+
+
+def missing_image_refs(ir: dict, md: str, include_hidden: bool = False) -> list[dict]:
+    """生成物に対応する参照が見つからない image ブロックを返す(design.md §9)。
+
+    `path` があれば md 中にその文字列を含む画像参照が存在するか、
+    `path` が null なら代替テキスト(alt または name)が存在するかを見る。
+    """
+    missing = []
+    for block in image_blocks(ir, include_hidden):
+        img = block["image"]
+        if img["path"]:
+            found = img["path"] in md
+        else:
+            label = img["alt"] or img["name"]
+            found = bool(label) and norm(label) in norm(md)
+        if not found:
+            missing.append({"path": img["path"], "alt": img["alt"], "name": img["name"]})
+    return missing
+
+
 def content_chunks(md: str) -> list[str]:
     """Markdown から本文チャンクを取り出す(記法・骨格行を除去)。"""
     md = re.sub(r"<[^>]+>", " ", md)  # HTML タグ(劣化マッピングの表など)
@@ -60,6 +98,8 @@ def content_chunks(md: str) -> list[str]:
             continue
         if not in_fence:
             if re.fullmatch(r"\|?[\s:\-|]+\|?", line):  # 表の区切り行
+                continue
+            if _IMG_MD_RE.match(line) or _IMG_ALT_RE.match(line):  # 画像参照行
                 continue
             line = re.sub(r"^#{1,6}\s+", "", line)  # 見出し
             line = re.sub(r"^>\s?", "", line)  # 引用
@@ -147,6 +187,9 @@ def verify(ir: dict, md: str, include_hidden: bool = False) -> dict:
         if residues:
             hallucinations.append({"chunk": chunk, "residues": residues})
 
+    images = image_blocks(ir, include_hidden)
+    missing_images = missing_image_refs(ir, md, include_hidden)
+
     return {
         "coverage": {
             "total": len(needles),
@@ -154,5 +197,10 @@ def verify(ir: dict, md: str, include_hidden: bool = False) -> dict:
             "missing": missing,
         },
         "fidelity": {"hallucinations": hallucinations},
-        "pass": not missing and not hallucinations,
+        "images": {
+            "total": len(images),
+            "hit": len(images) - len(missing_images),
+            "missing": missing_images,
+        },
+        "pass": not missing and not hallucinations and not missing_images,
     }

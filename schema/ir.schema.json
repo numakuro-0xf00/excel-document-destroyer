@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "xdd IR (中間表現) v1",
   "description": "Excel方眼紙から抽出・正規化したレイアウトモデル。design.md §3 の契約。マイナー版は後方互換の追加のみ(additionalProperties を許容)。破壊的変更はメジャー版を上げる。",
+  "$comment": "IR スキーマ変更履歴: 1.0 初版(kind: cell/shape)。1.1 kind に \"image\" を追加(貼付画像 xdr:pic のサイドカーファイル方式対応、design.md §2.3[1]・§9)。既存フィールドはそのままなので後方互換の追加。",
   "type": "object",
   "required": ["ir_version", "source", "generator", "sheets"],
   "properties": {
@@ -48,21 +49,43 @@
       "required": ["id", "kind", "bbox_pt", "visible", "hidden_reasons", "style", "borders", "lines"],
       "properties": {
         "id": { "type": "string" },
-        "kind": { "enum": ["cell", "shape"] },
+        "kind": {
+          "enum": ["cell", "shape", "image"],
+          "description": "image は貼付画像(xdr:pic)由来のブロック(design.md §2.3[1])。図形の集合体としての図解(§9 図解クロップ)とは別経路"
+        },
         "grid_range": {
           "type": ["string", "null"],
-          "description": "セル由来ブロックの元範囲(例 B2:D4)。shape は null"
+          "description": "セル由来ブロックの元範囲(例 B2:D4)。shape・image は null"
         },
         "bbox_pt": { "$ref": "#/$defs/bbox" },
         "visible": { "type": "boolean" },
         "hidden_reasons": {
           "type": "array",
           "items": { "enum": ["hidden_sheet", "hidden_row", "hidden_col", "white_text"] },
-          "description": "不可視要素の区別(design.md §6)。既定の変換対象は visible のみ"
+          "description": "不可視要素の区別(design.md §6)。既定の変換対象は visible のみ。非表示行・非表示シートにアンカーされた image ブロックも同様に扱う"
         },
         "style": { "$ref": "#/$defs/style" },
         "borders": { "$ref": "#/$defs/borders" },
-        "lines": { "type": "array", "items": { "$ref": "#/$defs/line" } }
+        "lines": { "type": "array", "items": { "$ref": "#/$defs/line" } },
+        "image": {
+          "type": "object",
+          "description": "kind が \"image\" のブロックのみが持つ画像メタ情報(design.md §2.3[1] サイドカーファイル方式)。",
+          "required": ["path", "sha256", "ext", "alt", "name"],
+          "properties": {
+            "path": {
+              "type": ["string", "null"],
+              "description": "xlsx2ir --assets-dir 指定時に書き出したサイドカーファイルのパス。省略時はファイルを書き出さず null(メタデータのみ記録)"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "画像バイナリの内容ハッシュ。サイドカーファイル名(img-<先頭12桁>.<ext>)にも使う"
+            },
+            "ext": { "type": "string", "description": "画像の拡張子(例 png, jpeg)" },
+            "alt": { "type": "string", "description": "代替テキスト。xdr:nvPicPr/xdr:cNvPr@descr。無ければ空文字" },
+            "name": { "type": "string", "description": "図形名。xdr:nvPicPr/xdr:cNvPr@name。メタ情報として保持" }
+          }
+        }
       }
     },
     "bbox": {

@@ -7,6 +7,7 @@
 - 罫線のないブロックはフロー(見出し・段落・リスト・コード)として、
   フォントサイズ・太字・塗り・実効開始Xのクラスタから判定する。
 - 図形(テキストボックス)は引用ブロックにする。
+- 画像ブロック(kind: "image")は解釈せず image ノードにそのまま変換する。
 
 既知の限界(v1): 行中タブの疑似表は段落のまま。番号・記号の種別は保存しない。
 """
@@ -161,6 +162,16 @@ def _flow_blocks(flow: list[dict]) -> list[tuple[float, float, dict]]:
     out: list[tuple[float, float, dict]] = []
     lines = []  # (y, x_eff, line, style, kind)
     for b in flow:
+        if b["kind"] == "image":
+            # 貼付画像は解釈せずそのまま doc ノードへ通す(design.md §2.3[3])
+            img = b["image"]
+            out.append((b["bbox_pt"]["y"], b["bbox_pt"]["x"], {
+                "type": "image",
+                "path": img["path"],
+                "alt": img["alt"],
+                "name": img["name"],
+            }))
+            continue
         if b["kind"] == "shape":
             # テキストボックスは複数行まとめて1つの引用ブロックにする
             text = "\n".join(line["text"] for line in b["lines"]).strip()
@@ -264,8 +275,9 @@ def _body_size(cell_lines: list) -> float:
 def _sheet_to_blocks(visible: list[dict]) -> list[dict]:
     cells = [b for b in visible if b["kind"] == "cell"]
     shapes = [b for b in visible if b["kind"] == "shape"]
+    images = [b for b in visible if b["kind"] == "image"]
     bordered = [b for b in cells if any(v for v in b["borders"].values())]
-    flow = [b for b in cells if b not in bordered] + shapes
+    flow = [b for b in cells if b not in bordered] + shapes + images
 
     entries: list[tuple[float, float, dict]] = []
     for region in _regions(bordered):

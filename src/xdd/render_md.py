@@ -2,6 +2,9 @@
 
 劣化マッピング(design.md §9): セル結合(rowspan/colspan)を含む表は
 HTML テーブルとして埋め込み、結合のない格子表のみ GFM パイプ表にする。
+画像ノードは `path` があれば `![alt](path)` として埋め込み(alt が空なら
+name を代わりに使う)、`path` が null なら代替テキスト段落
+`[画像: <alt または name>]` を出力する(サイドカー未書き出し時の劣化)。
 """
 
 from __future__ import annotations
@@ -54,6 +57,12 @@ def doc_to_md(doc: dict) -> str:
         elif kind == "table":
             out += _table_md(block)
             out.append("")
+        elif kind == "image":
+            alt = block["alt"] or block["name"]
+            if block["path"]:
+                out += [f"![{alt}]({block['path']})", ""]
+            else:
+                out += [f"[画像: {alt}]", ""]
 
     text = "\n".join(out).rstrip("\n") + "\n"
     while "\n\n\n" in text:
