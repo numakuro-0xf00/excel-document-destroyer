@@ -13,9 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from openpyxl import Workbook
-
-from common import add_images, add_textbox, box, grid, put
+from common import add_images, add_textbox, box, grid, new_workbook, normalize_xlsx, put
 
 SAMPLES_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -34,7 +32,7 @@ _PNG_PHOTO = (
 
 def gen_application_form(path: str) -> None:
     """帳票/申請書: ラベル:値フォーム、罫線記入欄、全角スペースインデントの注意書き。"""
-    wb = Workbook()
+    wb = new_workbook()
     ws = wb.active
     ws.title = "申請書"
     grid(ws, 24, 2.5)
@@ -70,11 +68,12 @@ def gen_application_form(path: str) -> None:
         box(ws, f"{c1}23:{c2}26")
 
     wb.save(path)
+    normalize_xlsx(path)
 
 
 def gen_procedure_manual(path: str) -> None:
     """手順書: 見出し階層、番号付き手順の全角インデント、セル内改行、テキストボックス。"""
-    wb = Workbook()
+    wb = new_workbook()
     ws = wb.active
     ws.title = "手順書"
     grid(ws, 20, 3.0)
@@ -103,11 +102,12 @@ def gen_procedure_manual(path: str) -> None:
         from_cell=(1, 19),
         to_cell=(14, 22),
     )
+    normalize_xlsx(path)
 
 
 def gen_design_doc(path: str) -> None:
     """設計書: 見出し階層、折り返し段落、結合ヘッダを持つ実表。"""
-    wb = Workbook()
+    wb = new_workbook()
     ws = wb.active
     ws.title = "設計書"
     grid(ws, 22, 3.0)
@@ -143,11 +143,12 @@ def gen_design_doc(path: str) -> None:
         r += 1
 
     wb.save(path)
+    normalize_xlsx(path)
 
 
 def gen_mixed_layout(path: str) -> None:
     """表混在 + 不可視要素: 混在インデント、行中タブ、実表、非表示行、白文字、非表示シート。"""
-    wb = Workbook()
+    wb = new_workbook()
     ws = wb.active
     ws.title = "報告書"
     grid(ws, 20, 3.0)
@@ -182,11 +183,12 @@ def gen_mixed_layout(path: str) -> None:
     ws2.sheet_state = "hidden"
 
     wb.save(path)
+    normalize_xlsx(path)
 
 
 def gen_embedded_image(path: str) -> None:
     """画像添付文書: 見出し+段落+貼付画像2枚(alt付き1枚・altなし1枚)。"""
-    wb = Workbook()
+    wb = new_workbook()
     ws = wb.active
     ws.title = "資料"
     grid(ws, 20, 2.5)
@@ -227,6 +229,7 @@ def gen_embedded_image(path: str) -> None:
             },
         ],
     )
+    normalize_xlsx(path)
 
 
 GENERATORS = {

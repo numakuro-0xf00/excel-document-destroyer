@@ -6,14 +6,66 @@
 
 from __future__ import annotations
 
+import datetime
 import re
 import zipfile
 
+from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter, range_boundaries
 
 THIN = Side(style="thin")
 BORDER_ALL = Border(top=THIN, bottom=THIN, left=THIN, right=THIN)
+
+# サンプルは完全に決定的に生成する規約(CLAUDE.md・samples/README.md)。
+# openpyxl は既定で docProps/core.xml の created/modified に現在時刻を書き込み、
+# zipfile も各エントリの mtime に現在時刻を書き込むため、両方を固定日時にする。
+#
+# 注意: openpyxl の save_workbook() は保存直前に
+# `workbook.properties.modified = datetime.now(...)` を無条件に上書きするため
+# (openpyxl/writer/excel.py)、保存前に wb.properties.modified を設定しても
+# 効果がない。そのため modified は保存後に docProps/core.xml のテキストを
+# 直接書き換えて固定する(created は上書きされないが、念のため同じ処理で揃える)。
+FIXED_DATETIME = datetime.datetime(2026, 1, 1, 0, 0, 0)
+_FIXED_ZIP_DATE_TIME = (2026, 1, 1, 0, 0, 0)
+_FIXED_CORE_TIMESTAMP = b"2026-01-01T00:00:00Z"
+_CORE_TIMESTAMP_RE = re.compile(
+    rb"(<dcterms:(?:created|modified)[^>]*>)[^<]*(</dcterms:(?:created|modified)>)"
+)
+
+
+def new_workbook() -> Workbook:
+    """docProps の created を固定日時にした Workbook を作る(modified は normalize_xlsx で固定)。"""
+    wb = Workbook()
+    wb.properties.created = FIXED_DATETIME
+    wb.properties.modified = FIXED_DATETIME
+    return wb
+
+
+def normalize_xlsx(path: str) -> None:
+    """保存済み xlsx の非決定要素(zip タイムスタンプ・docProps の日時)を固定する。
+
+    openpyxl(および本モジュールの add_textbox/add_images)は zip 書き込み時に
+    zipfile 標準の挙動で各エントリへ現在時刻を書き込み、さらに
+    docProps/core.xml の created/modified にも現在時刻を書き込む。内容(CRC・
+    順序)は変えずにこれらのタイムスタンプだけを固定し、再生成のたびにバイト
+    差分が出るのを防ぐ。
+    """
+    with zipfile.ZipFile(path) as zf:
+        entries = [(info, zf.read(info.filename)) for info in zf.infolist()]
+    entries = [
+        (info, _CORE_TIMESTAMP_RE.sub(rb"\g<1>" + _FIXED_CORE_TIMESTAMP + rb"\g<2>", data))
+        if info.filename == "docProps/core.xml"
+        else (info, data)
+        for info, data in entries
+    ]
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for info, data in entries:
+            new_info = zipfile.ZipInfo(info.filename, date_time=_FIXED_ZIP_DATE_TIME)
+            new_info.compress_type = info.compress_type
+            new_info.external_attr = info.external_attr
+            zf.writestr(new_info, data)
+
 
 _DRAWING_CT = "application/vnd.openxmlformats-officedocument.drawing+xml"
 _REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"

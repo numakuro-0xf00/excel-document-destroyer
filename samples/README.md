@@ -12,6 +12,12 @@
 uv run python samples/_generators/generate_all.py
 ```
 
+openpyxl はそのままでは保存のたびに docProps/core.xml の created/modified や
+zip エントリのタイムスタンプに現在時刻を書き込み非決定的になるため、
+`_generators/common.py` の `new_workbook()` / `normalize_xlsx()` で固定日時
+(2026-01-01T00:00:00Z)に正規化している。2回連続実行してもバイト同一になる
+ことは `tests/test_sample_generation.py` で回帰的に確認する。
+
 ## サンプル一覧
 
 | 名前 | パターン | 検証している神Excel手法 |
