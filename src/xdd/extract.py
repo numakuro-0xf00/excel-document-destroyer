@@ -1,14 +1,18 @@
 """抽出: xlsx を読み、IR のシート/ブロック構造に落とす。
 
 - セル・書式・結合範囲・可視性は openpyxl で読む。
-- 図形・テキストボックスは drawings.py が OOXML を直接読む。
+- 図形・テキストボックス・貼付画像は drawings.py が OOXML を直接読む。
+- 貼付画像(xdr:pic)は kind: "image" ブロックとして格納する。sha256 は
+  zip 内の画像バイナリから計算する(design.md §2.3[1])。
 - 不可視要素(非表示シート・非表示行列・白文字)も抽出するが、
-  可視性フラグで区別する(design.md §2.3[1], §6)。
+  可視性フラグで区別する(design.md §2.3[1], §6)。貼付画像も同様。
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
+import posixpath
 import xml.etree.ElementTree as ET
 import zipfile
 from typing import Callable
@@ -35,18 +39,53 @@ def extract_workbook(path: str, model: WidthModel | None = None, on_diag: Diag |
         diag({"level": "warning", "where": "drawings", "error": str(e)})
         shapes_by_sheet = {}
 
+    media_cache = _load_media_info(path, shapes_by_sheet, diag)
+
     sheets = []
     for index, ws in enumerate(wb.worksheets):
         try:
             sheets.append(
-                _extract_sheet(ws, index, shapes_by_sheet.get(ws.title, []), model, diag)
+                _extract_sheet(
+                    ws, index, shapes_by_sheet.get(ws.title, []), model, diag, media_cache
+                )
             )
         except Exception as e:
             diag({"level": "error", "where": f"sheet:{ws.title}", "error": str(e)})
     return sheets
 
 
-def _extract_sheet(ws, index: int, raw_shapes: list[dict], model: WidthModel, diag: Diag) -> dict:
+def _load_media_info(path: str, shapes_by_sheet: dict[str, list[dict]], diag: Diag) -> dict[str, dict]:
+    """貼付画像が参照する media パス → {"sha256", "ext"} のキャッシュ。
+
+    複数シート・複数シェイプが同一画像を参照しても zip 読み取りは1回で済む。
+    """
+    media_paths = {
+        shape["image"]["media_path"]
+        for shapes in shapes_by_sheet.values()
+        for shape in shapes
+        if shape.get("image") and shape["image"].get("media_path")
+    }
+    if not media_paths:
+        return {}
+    cache: dict[str, dict] = {}
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = set(zf.namelist())
+            for media_path in media_paths:
+                if media_path not in names:
+                    continue
+                data = zf.read(media_path)
+                cache[media_path] = {
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "ext": posixpath.splitext(media_path)[1].lstrip("."),
+                }
+    except Exception as e:  # 画像バイナリが読めなくてもセル抽出は続行する(§5)
+        diag({"level": "warning", "where": "media", "error": str(e)})
+    return cache
+
+
+def _extract_sheet(ws, index: int, raw_shapes: list[dict], model: WidthModel, diag: Diag,
+                   media_cache: dict[str, dict]) -> dict:
     sheet_visible = ws.sheet_state == "visible"
     max_row = max(ws.max_row or 1, 1)
     max_col = max(ws.max_column or 1, 1)
@@ -92,7 +131,7 @@ def _extract_sheet(ws, index: int, raw_shapes: list[dict], model: WidthModel, di
 
     for i, shape in enumerate(raw_shapes):
         try:
-            blocks.append(_shape_block(shape, geo, index, i, model, sheet_visible))
+            blocks.append(_shape_block(shape, geo, index, i, model, sheet_visible, media_cache))
         except Exception as e:
             diag({"level": "warning", "where": f"sheet:{ws.title}#shape{i}", "error": str(e)})
 
@@ -160,10 +199,15 @@ def _cell_block(ws, cell, rng, geo: SheetGeometry, sheet_index: int, model: Widt
 
 
 def _shape_block(shape: dict, geo: SheetGeometry, sheet_index: int, ordinal: int,
-                 model: WidthModel, sheet_visible: bool) -> dict:
+                 model: WidthModel, sheet_visible: bool, media_cache: dict[str, dict]) -> dict:
     bbox = _shape_bbox(shape["anchor"], geo)
     font_size = shape["font_size_pt"]
     hidden_reasons = [] if sheet_visible else ["hidden_sheet"]
+    image_info = shape.get("image")
+    if image_info is not None:
+        return _image_block(
+            image_info, bbox, font_size, sheet_index, ordinal, hidden_reasons, media_cache
+        )
     return {
         "id": f"s{sheet_index}:shape{ordinal}",
         "kind": "shape",
@@ -184,6 +228,48 @@ def _shape_block(shape: dict, geo: SheetGeometry, sheet_index: int, ordinal: int
         },
         "borders": {"top": None, "bottom": None, "left": None, "right": None},
         "lines": text_lines(shape["text"], bbox["x"], font_size, 0, model),
+    }
+
+
+def _image_block(image_info: dict, bbox: dict, font_size: float, sheet_index: int, ordinal: int,
+                 hidden_reasons: list[str], media_cache: dict[str, dict]) -> dict:
+    """貼付画像(xdr:pic)由来の image ブロック(design.md §2.3[1]、schema kind: "image")。
+
+    media 解決に失敗した場合(壊れた r:embed、media が zip 内に無い等)は
+    例外を送出し、呼び出し元(_extract_sheet)の try/except で当該シェイプを
+    スキップさせる(design.md §5、他の破損要素と同じ扱い)。
+    """
+    media_path = image_info.get("media_path")
+    meta = media_cache.get(media_path) if media_path else None
+    if meta is None:
+        raise ValueError(f"unresolved image media: {media_path!r}")
+    return {
+        "id": f"s{sheet_index}:shape{ordinal}",
+        "kind": "image",
+        "grid_range": None,
+        "bbox_pt": bbox,
+        "visible": not hidden_reasons,
+        "hidden_reasons": hidden_reasons,
+        "style": {
+            "font_name": None,
+            "font_size_pt": font_size,
+            "bold": False,
+            "font_color": None,
+            "fill_color": None,
+            "align_h": None,
+            "align_v": None,
+            "indent": 0,
+            "wrap": True,
+        },
+        "borders": {"top": None, "bottom": None, "left": None, "right": None},
+        "lines": [],
+        "image": {
+            "path": None,
+            "sha256": meta["sha256"],
+            "ext": meta["ext"],
+            "alt": image_info.get("alt") or "",
+            "name": image_info.get("name") or "",
+        },
     }
 
 
