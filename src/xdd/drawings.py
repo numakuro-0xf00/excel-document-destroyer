@@ -178,15 +178,34 @@ def _marker(el: ET.Element) -> tuple[int, int, int, int]:
     return (_get("col"), _get("colOff"), _get("row"), _get("rowOff"))
 
 
+_A_BR = f"{{{_NS['a']}}}br"
+_A_T = f"{{{_NS['a']}}}t"
+
+
 def _shape_text(sp: ET.Element) -> str:
-    """txBody の段落を改行で連結する。テキストは生のまま。"""
+    """txBody の段落を改行で連結する。テキストは生のまま。
+
+    段落内の `a:br`(Shift+Enter 相当の明示改行)は `\\n` として扱う。段落の子要素
+    (`a:r`・`a:fld`・`a:br` 等)を文書順に走査し、`a:r`/`a:fld` 配下の `a:t` は
+    連結、`a:br` は改行に変換する。段落間の連結(`\\n` join)は従来通り。
+    """
     tx = sp.find("xdr:txBody", _NS)
     if tx is None:
         return ""
     paragraphs = []
     for p in tx.iterfind("a:p", _NS):
-        paragraphs.append("".join(t.text or "" for t in p.iterfind(".//a:t", _NS)))
+        paragraphs.append(_paragraph_text(p))
     return "\n".join(paragraphs)
+
+
+def _paragraph_text(p: ET.Element) -> str:
+    parts = []
+    for child in p.iter():
+        if child.tag == _A_BR:
+            parts.append("\n")
+        elif child.tag == _A_T:
+            parts.append(child.text or "")
+    return "".join(parts)
 
 
 def _font_size(sp: ET.Element) -> float:
